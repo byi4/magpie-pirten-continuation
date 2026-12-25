@@ -9,7 +9,7 @@
 1. **会话累计调用 100 次上限 / 当前会话 100 轮上限**
    - 旧报错：`Pirten: 本会话累计调用已达 100 次上限，请新开会话继续（前面已合格记录不受影响）`（HTTP 400）。
    - 新报错：`Pirten: 当前会话已达 100 轮上限，请新开会话继续（前面已完成对话不受影响）`（HTTP 400）。
-   - Pirten 不允许折叠/改写请求历史，因此只能配合独立本地中继 `pirten-relay`，在到达上限前轮换上游真正的会话标识：除 `session_id` / `session-id` / `x-session-id` 等会话头与 `prompt_cache_key` 外，还包括 Codex 的 `Thread-Id`、`X-Client-Request-Id`（值等于会话 ID 时）、`X-Codex-Window-Id`、`X-Codex-Turn-Metadata` 与 body `client_metadata` 里的 `session_id` / `thread_id` / `window_id` / `context_window_id`，并携带完整历史继续请求。
+   - Pirten 不允许折叠/改写请求历史，因此只能配合独立本地中继 `pirten-relay`，在到达上限前轮换上游真正的会话标识：除 `session_id` / `session-id` / `x-session-id` 等会话头与 `prompt_cache_key` 外，还包括 Codex 的 `Thread-Id`、`X-Client-Request-Id`（值等于会话 ID 时）、`X-Codex-Window-Id`、`X-Codex-Turn-Metadata`、`X-Codex-Parent-Thread-Id` / `X-Codex-Root-Turn-Id`，以及 body `client_metadata`（实际为 JSON 对象，也兼容字符串）内部的 `session_id` / `thread_id` / `root_turn_id` / `parent_thread_id` / `forked_from_thread_id` / `x-codex-window-id` 和嵌套的 `x-codex-turn-metadata`（含 `window_id` / `context_window_id` 等），并携带完整历史继续请求。
 2. **直接附带在 `user` 消息尾部的图片被拦截，而工具回传的图片可通过请求校验**
    - `pirten/gpt-6.3-astra` 列表声明 `modalities.input: ["text", "image", "audio"]`（`vision: on`）。
    - `01a2ab81` 中用户直接发图（`role: "user"` 位于请求尾部）时，上游报错：`Pirten: 本站只收文本，请去掉图片、音频、文件等非文本内容`（HTTP 400，`up_parts.images = 407124`）。
