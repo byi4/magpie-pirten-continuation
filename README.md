@@ -6,9 +6,10 @@
 
 根据本机 `~/.config/magpie/usage.jsonl` 中的真实报错，`pirten` 存在两个独立限制：
 
-1. **会话累计调用 100 次上限**
-   - 报错：`Pirten: 本会话累计调用已达 100 次上限，请新开会话继续（前面已合格记录不受影响）`（HTTP 400）。
-   - 单靠中间件折叠请求历史轮数**无法重置**上游按会话标识累计的请求计数。需要配合独立本地中继 `pirten-relay`，在到达 100 次前轮换上游会话标识（`session_id` / `x-session-id` 等会话头与 `prompt_cache_key`），并携带完整历史继续请求。
+1. **会话累计调用 100 次上限 / 当前会话 100 轮上限**
+   - 旧报错：`Pirten: 本会话累计调用已达 100 次上限，请新开会话继续（前面已合格记录不受影响）`（HTTP 400）。
+   - 新报错：`Pirten: 当前会话已达 100 轮上限，请新开会话继续（前面已完成对话不受影响）`（HTTP 400）。
+   - Pirten 不允许折叠/改写请求历史，因此只能配合独立本地中继 `pirten-relay`，在到达上限前轮换上游真正的会话标识：除 `session_id` / `session-id` / `x-session-id` 等会话头与 `prompt_cache_key` 外，还包括 Codex 的 `Thread-Id`、`X-Client-Request-Id`（值等于会话 ID 时）、`X-Codex-Window-Id`、`X-Codex-Turn-Metadata` 与 body `client_metadata` 里的 `session_id` / `thread_id` / `window_id` / `context_window_id`，并携带完整历史继续请求。
 2. **直接附带在 `user` 消息尾部的图片被拦截，而工具回传的图片可通过请求校验**
    - `pirten/gpt-6.3-astra` 列表声明 `modalities.input: ["text", "image", "audio"]`（`vision: on`）。
    - `01a2ab81` 中用户直接发图（`role: "user"` 位于请求尾部）时，上游报错：`Pirten: 本站只收文本，请去掉图片、音频、文件等非文本内容`（HTTP 400，`up_parts.images = 407124`）。
@@ -33,8 +34,8 @@
   - 仅绑定 `127.0.0.1`，仅开放 `POST /v1/responses` 与 `GET /health`（仅返回脱敏计数，无正文、凭据或原始会话 ID），并带并发上限（默认 32）。
   - 拒绝带 `Origin` 的浏览器来源请求（403）和缺失 `Authorization` 的请求（401）；遇到非空 `previous_response_id` / `conversation` 默认返回 409（拒绝静默丢弃）。
   - 持久化文件 `~/.config/magpie/pirten-continuation/sessions.json`（目录 `0700` / 文件 `0600`，原子写 + 带 `O_EXCL` 互斥保护的 PID 死锁回收，会话条目上限 `1024`），仅保存原会话标识的 SHA-256、随机 UUID `alias` 与计数；损坏 JSON 启动失败且不覆盖原文件。
-  - 当命中高优先级会话头或 `prompt_cache_key` 时，不再覆盖 `x-client-request-id`。
-  - 默认每 `90` 次请求前轮换 `alias`；仅当 HTTP 400 的 JSON `error.message`（或非 JSON 原文）匹配精准中文 100 次上限且尚未向客户端发送响应头时，换新 `alias` 重试一次（并发同批请求共用已轮换的新 `alias`，避免双倍轮换）。其他 400 / 403 / 429 一律原样透传不重试。
+  - `x-client-request-id` 的值等于当前会话标识时（Codex 会这样发送）同样随 `alias` 改写；若它是独立请求 ID 则保留原值。
+  - 默认每 `90` 次请求前轮换 `alias`；当 HTTP 400 的 JSON `error.message`（或非 JSON 原文）匹配 `本会话累计调用已达 100 次上限` 或 `当前会话已达 100 轮上限` 且尚未向客户端发送响应头时，换新 `alias` 重试一次（并发同批请求共用已轮换的新 `alias`，避免双倍轮换）。其他 400 / 403 / 429 一律原样透传不重试。
 - [lib/media.mjs](lib/media.mjs)（供 `pirten-relay` 可选调用的 `message` 媒体预处理）：
   - **仅改写 `message` 项**（`user` 与 checkpoint 附件），**保留 `custom_tool_call_output.output` 中的媒体块原样不变**，避免破坏模型主动调用 `view_image` 读图。
   - 仅处理内联 base64 载荷（严格 MIME/格式白名单 + 解码大小上限 + `0600` 文件权限，不走命令行参数传递 base64，不抓取远程 URL，不读取任意本地路径；`input_file.filename` 仅经清洗后用于提示文本，落盘路径固定为 `<sha256>.<ext>`）。
